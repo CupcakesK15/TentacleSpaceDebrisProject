@@ -16,9 +16,11 @@
 
 void motor_init(Motor *m) {
   // Driver disabled first (ENABLE is active low), so nothing moves during setup.
-  gpio_init(m->gpio_en);
-  gpio_set_dir(m->gpio_en, GPIO_OUT);
-  gpio_put(m->gpio_en, 1);
+  if (m->gpio_en != MOTOR_NO_PIN) {
+    gpio_init(m->gpio_en);
+    gpio_set_dir(m->gpio_en, GPIO_OUT);
+    gpio_put(m->gpio_en, 1);
+  }
 
   gpio_init(m->gpio_dir);
   gpio_set_dir(m->gpio_dir, GPIO_OUT);
@@ -48,7 +50,7 @@ void motor_set_speed(Motor *m, int speed) {
   int mag = speed > 0 ? speed : -speed;
 
   gpio_put(m->gpio_dir, forward ? 1 : 0);
-  gpio_put(m->gpio_en, 0);              // energise the driver
+  if (m->gpio_en != MOTOR_NO_PIN) gpio_put(m->gpio_en, 0);              // energise the driver
 
   uint32_t step_hz = (uint32_t)MOTOR_MAX_STEP_HZ * (uint32_t)mag / 100u;
   if (step_hz < 1) step_hz = 1;
@@ -73,6 +75,6 @@ void motor_stop(Motor *m) {
   pwm_set_gpio_level(m->gpio_step, 0);   // no more pulses
   m->last_speed = 0;
 #if MOTOR_DISABLE_ON_STOP
-  gpio_put(m->gpio_en, 1);
+  if (m->gpio_en != MOTOR_NO_PIN) gpio_put(m->gpio_en, 1);
 #endif
 }

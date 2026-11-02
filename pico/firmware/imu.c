@@ -9,11 +9,11 @@
 
 #define I2C_TIMEOUT_US 5000
 
-// Valid RP2040 I2C pin pairs: i2c0 -> GPIO 16/17, i2c1 -> GPIO 18/19.
+// Valid RP2040 I2C pin pairs: i2c0 -> GPIO 0/1, i2c1 -> GPIO 2/3.
 // (GPIO 2-13 are used by the motor drivers.)
 static void imu_setup_bus(i2c_inst_t *i2c) {
-  uint sda = (i2c == i2c0) ? 16 : 18;
-  uint scl = (i2c == i2c0) ? 17 : 19;
+  uint sda = (i2c == i2c0) ? 0 : 2;
+  uint scl = (i2c == i2c0) ? 1 : 3;
 
   i2c_init(i2c, 400000);
   gpio_set_function(sda, GPIO_FUNC_I2C);

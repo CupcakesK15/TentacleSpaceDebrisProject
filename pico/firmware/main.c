@@ -5,8 +5,8 @@
 #include "tentacle_control.h"
 
 // IMUs (GY-521 / MPU-6050)
-//   i2c0 -> GPIO 16 (SDA) / 17 (SCL): imu1 (AD0 low, 0x68) and imu2 (AD0 tied to 3V3, 0x69)
-//   i2c1 -> GPIO 18 (SDA) / 19 (SCL): imu3 (0x68)
+//   i2c0 -> GPIO 0 (SDA) / 1 (SCL): imu1 (AD0 low, 0x68) and imu2 (AD0 tied to 3V3, 0x69)
+//   i2c1 -> GPIO 2 (SDA) / 3 (SCL): imu3 (0x68)
 IMU imu1 = {.i2c = i2c0, .i2c_addr = 0x68};
 IMU imu2 = {.i2c = i2c0, .i2c_addr = 0x69};
 IMU imu3 = {.i2c = i2c1, .i2c_addr = 0x68};
@@ -22,9 +22,9 @@ Sensor sensors[] = {
 // If you wire different GPIOs, change the numbers here and reflash.
 // Set .invert = 1 on a motor to reverse its direction without rewiring.
 Motor motors[] = {
-  {.gpio_step = 2, .gpio_dir = 3, .gpio_en = 4},
-  {.gpio_step = 5, .gpio_dir = 6, .gpio_en = 7},
-  {.gpio_step = 8, .gpio_dir = 9, .gpio_en = 10}
+  {.gpio_step = 22, .gpio_dir = 21, .gpio_en = MOTOR_NO_PIN}, // pins 29/27
+  {.gpio_step = 19, .gpio_dir = 18, .gpio_en = MOTOR_NO_PIN}, // pins 25/24
+  {.gpio_step = 17, .gpio_dir = 16, .gpio_en = MOTOR_NO_PIN}  // pins 22/21
 };
 
 int sensor_count = sizeof(sensors) / sizeof(Sensor);

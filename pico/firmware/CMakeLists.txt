@@ -22,9 +22,13 @@ target_link_libraries(tentacle_firmware
     pico_stdlib
     hardware_pwm
     hardware_i2c
+    hardware_clocks
+    hardware_gpio
+    m
 )
 
 # printf/getchar go over the USB cable (shows up as /dev/ttyACM* on the Pi)
 pico_enable_stdio_usb(tentacle_firmware 1)
 pico_enable_stdio_uart(tentacle_firmware 0)
+
 pico_add_extra_outputs(tentacle_firmware)
