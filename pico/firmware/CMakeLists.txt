@@ -32,3 +32,14 @@ pico_enable_stdio_usb(tentacle_firmware 1)
 pico_enable_stdio_uart(tentacle_firmware 0)
 
 pico_add_extra_outputs(tentacle_firmware)
+
+
+add_executable(scan_i2c
+  scan_i2c.c
+)
+target_link_libraries(scan_i2c
+  pico_stdlib
+)
+pico_enable_stdio_usb(scan_i2c 1)
+pico_enable_stdio_uart(scan_i2c 0)
+pico_add_extra_outputs(scan_i2c)
