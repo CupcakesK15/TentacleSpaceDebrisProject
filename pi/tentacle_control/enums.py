@@ -17,3 +17,4 @@ class TentacleStatus(Enum):
     MOVING = 1
     DONE = 2
     TIMEOUT = 3
+    FAULT = 4

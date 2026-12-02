@@ -136,11 +136,20 @@ bool imu_probe(IMU *imu, uint8_t *who_am_i) {
   return true;
 }
 
-// If the IMU doesn't answer, the previous values are kept instead of
-// storing garbage from an uninitialised buffer.
-void imu_read(IMU *imu) {
+static void note_fail(IMU *m) {
+  m->fail_count++;
+  if (m->consec_fails < 255) m->consec_fails++;
+  if (m->consec_fails >= IMU_FAIL_LIMIT) m->valid = false;
+}
+
+// On failure the previous values are kept (never garbage from an
+// uninitialised buffer), but the failure is counted so callers can see it.
+bool imu_read(IMU *imu) {
   uint8_t data[14];
-  if (!read_regs(imu, MPU6050_ACCEL_XOUT_H, data, 14)) return;
+  if (!read_regs(imu, MPU6050_ACCEL_XOUT_H, data, 14)) {
+    note_fail(imu);
+    return false;
+  }
 
   // An awake MPU6050 can never return all zeros (gravity alone makes the
   // accel non-zero). All zeros means it reset and is asleep (e.g. a power
@@ -152,8 +161,9 @@ void imu_read(IMU *imu) {
   }
   if (all_zero) {
     imu->reinit_count++;
+    note_fail(imu);
     imu_init(imu);
-    return;
+    return false;
   }
 
   // accel
@@ -165,4 +175,8 @@ void imu_read(IMU *imu) {
   imu->gx = (int16_t)(data[8] << 8 | data[9]);
   imu->gy = (int16_t)(data[10] << 8 | data[11]);
   imu->gz = (int16_t)(data[12] << 8 | data[13]);
+
+  imu->consec_fails = 0;
+  imu->valid = true;
+  return true;
 }

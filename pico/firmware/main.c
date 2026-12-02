@@ -5,16 +5,14 @@
 #include "tentacle_control.h"
 
 // IMUs (GY-521 / MPU-6050)
-//   i2c0 -> GPIO 0 (SDA) / 1 (SCL): imu1 (AD0 low, 0x68) and imu2 (AD0 tied to 3V3, 0x69)
-//   i2c1 -> GPIO 2 (SDA) / 3 (SCL): imu3 (0x68)
 IMU imu1 = {.sda = 2, .scl = 11, .i2c_addr = 0x68};
 IMU imu2 = {.sda = 3, .scl = 12, .i2c_addr = 0x68};
 IMU imu3 = {.sda = 4, .scl = 10, .i2c_addr = 0x68};
 
 Sensor sensors[] = {
-  {SENSOR_IMU, &imu1},
-  {SENSOR_IMU, &imu2},
-  //{SENSOR_IMU, &imu3}
+  {SENSOR_IMU, &imu1}, // Middle IMU
+  {SENSOR_IMU, &imu2}, // Top IMU
+  //{SENSOR_IMU, &imu3}  // Bottom IMU
 };
 
 // A4988 drivers. Each STEP pin must be on a different PWM slice

@@ -13,10 +13,16 @@ typedef struct {
   float ax, ay, az;
   float gx, gy, gz;
   uint32_t reinit_count;   // times an all-zero read forced a re-wake
+  uint32_t fail_count;     // total failed reads (NACK or all-zero)
+  uint8_t consec_fails;    // failed reads in a row; reset by a good read
+  bool valid;              // false until the first good read, and again after
+                           // IMU_FAIL_LIMIT consecutive failures
 } IMU;
+
+#define IMU_FAIL_LIMIT 3
 
 void imu_init(IMU *imu);
 bool imu_probe(IMU *imu, uint8_t *who_am_i);   // true if the IMU ACKs; reads WHO_AM_I
-void imu_read(IMU *imu);
+bool imu_read(IMU *imu);   // true if fresh data was stored
 
 #endif

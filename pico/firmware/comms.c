@@ -3,6 +3,7 @@
 #include "pico/stdlib.h"
 #include "sensor_fusion.h"
 #include "tentacle_control.h"
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -60,9 +61,12 @@ void parse_command(const char *cmd, Motor *motors, int motor_count,
   if (!name) { comms_send_error("INVALID_CMD"); return; }
 
   if (strcmp(name, "REQUEST_STATE") == 0 || strcmp(name, "STATE") == 0) {
+    fusion_update(sensors, sensor_count);
     float c = fuse_curvature(sensors, sensor_count);
     float t = fuse_tension(sensors, sensor_count);
-    const char *flag = (tc_status() == TC_TIMEOUT) ? "ERR" : "OK";
+    bool bad = tc_status() == TC_TIMEOUT || tc_status() == TC_FAULT ||
+               !fusion_ok(sensors, sensor_count);
+    const char *flag = bad ? "ERR" : "OK";
     comms_send_state(c, t, flag, tc_status_str());
   }
   else if (strcmp(name, "CURL") == 0 && a1) {
@@ -75,8 +79,10 @@ void parse_command(const char *cmd, Motor *motors, int motor_count,
   }
   else if (strcmp(name, "SET_BASELINE") == 0) {
     tc_stop(motors, motor_count);
-    fusion_set_baseline(sensors, sensor_count);
-    comms_send_ack("SET_BASELINE");
+    if (fusion_set_baseline(sensors, sensor_count))
+      comms_send_ack("SET_BASELINE");
+    else
+      comms_send_error("SENSOR_FAULT");
   }
   else if (strcmp(name, "HEARTBEAT") == 0) {
     tc_heartbeat();

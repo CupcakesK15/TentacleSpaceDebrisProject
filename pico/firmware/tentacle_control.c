@@ -80,6 +80,13 @@ void tc_update(Motor *motors, int n, Sensor *sensors, int sensor_count) {
   if (!time_reached(next_step)) return;
   next_step = make_timeout_time_ms(10);
 
+  fusion_update(sensors, sensor_count);        // one read per sensor per cycle
+  if (!fusion_ok(sensors, sensor_count)) {     // don't drive blind on a dead IMU
+    stop_all(motors, n);
+    mode = MODE_IDLE;
+    status = TC_FAULT;
+    return;
+  }
   float error = target - fuse_curvature(sensors, sensor_count);
   if (fabsf(error) < TOLERANCE) {
     stop_all(motors, n);
@@ -98,6 +105,7 @@ const char *tc_status_str(void) {
     case TC_MOVING:  return "MOVING";
     case TC_DONE:    return "DONE";
     case TC_TIMEOUT: return "TIMEOUT";
+    case TC_FAULT:   return "FAULT";
     default:         return "IDLE";
   }
 }

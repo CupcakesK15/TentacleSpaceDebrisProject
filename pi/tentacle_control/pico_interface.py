@@ -12,7 +12,7 @@ from .enums import TentacleError, TentacleFlag, TentacleStatus
 USE_MOCK = os.environ.get("MOCK") == "1"
 
 BAUD = 115200            # ignored by USB serial, but pyserial requires a value
-READ_TIMEOUT = 0.5       # seconds; SET_BASELINE takes ~0.2 s to reply
+READ_TIMEOUT = 1.5       # seconds; SET_BASELINE takes ~0.2 s to reply
 MAX_JUNK_LINES = 5       # non-protocol lines to skip before giving up on a reply
 VALID_REPLIES = ("ACK", "ERROR", "STATE")
 
