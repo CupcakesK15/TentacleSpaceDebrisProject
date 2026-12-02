@@ -51,3 +51,18 @@ target_link_libraries(test_imu
 pico_enable_stdio_usb(test_imu 1)
 pico_enable_stdio_uart(test_imu 0)
 pico_add_extra_outputs(test_imu)
+
+
+add_executable(test_curvature
+  test_curvature.c
+  sensor_read.c
+  sensor_fusion.c
+  imu.c
+)
+target_link_libraries(test_curvature
+  pico_stdlib
+  m
+)
+pico_enable_stdio_usb(test_curvature 1)
+pico_enable_stdio_uart(test_curvature 0)
+pico_add_extra_outputs(test_curvature)
