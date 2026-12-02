@@ -17,7 +17,6 @@ add_executable(tentacle_firmware
     imu.c
     tentacle_control.c
 )
-
 target_link_libraries(tentacle_firmware
     pico_stdlib
     hardware_pwm
@@ -26,11 +25,8 @@ target_link_libraries(tentacle_firmware
     hardware_gpio
     m
 )
-
-# printf/getchar go over the USB cable (shows up as /dev/ttyACM* on the Pi)
 pico_enable_stdio_usb(tentacle_firmware 1)
 pico_enable_stdio_uart(tentacle_firmware 0)
-
 pico_add_extra_outputs(tentacle_firmware)
 
 
@@ -43,3 +39,15 @@ target_link_libraries(scan_i2c
 pico_enable_stdio_usb(scan_i2c 1)
 pico_enable_stdio_uart(scan_i2c 0)
 pico_add_extra_outputs(scan_i2c)
+
+
+add_executable(test_imu
+  test_imu.c
+  imu.c
+)
+target_link_libraries(test_imu
+  pico_stdlib
+)
+pico_enable_stdio_usb(test_imu 1)
+pico_enable_stdio_uart(test_imu 0)
+pico_add_extra_outputs(test_imu)

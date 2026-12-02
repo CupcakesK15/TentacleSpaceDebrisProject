@@ -1,45 +1,160 @@
 #include "imu.h"
-#include "hardware/i2c.h"
 #include "pico/stdlib.h"
+#include <stdbool.h>
 #include <stdint.h>
 
 // MPU6050
-#define MPU6050_PWR_MGMT_1 0x6B
+#define MPU6050_PWR_MGMT_1   0x6B
 #define MPU6050_ACCEL_XOUT_H 0x3B
+#define MPU6050_WHO_AM_I     0x75
 
-#define I2C_TIMEOUT_US 5000
+// Software I2C. Half a clock period in microseconds: 25 -> roughly 20 kHz.
+// Lower it (e.g. 5) for faster reads once everything works.
+#define HALF_US 25
 
-// Valid RP2040 I2C pin pairs: i2c0 -> GPIO 0/1, i2c1 -> GPIO 2/3.
-// (GPIO 2-13 are used by the motor drivers.)
-static void imu_setup_bus(i2c_inst_t *i2c) {
-  uint sda = (i2c == i2c0) ? 0 : 2;
-  uint scl = (i2c == i2c0) ? 1 : 3;
+// Open-drain emulation: a line is either pulled low (output, value 0) or
+// released (input), and the pull-ups take it high. gpio_init() leaves the
+// output value at 0, so only the direction ever changes.
+static inline void sda_lo(IMU *m)  { gpio_set_dir(m->sda, GPIO_OUT); }
+static inline void sda_rel(IMU *m) { gpio_set_dir(m->sda, GPIO_IN); }
+static inline void scl_lo(IMU *m)  { gpio_set_dir(m->scl, GPIO_OUT); }
+static inline void dly(void)       { sleep_us(HALF_US); }
 
-  i2c_init(i2c, 400000);
-  gpio_set_function(sda, GPIO_FUNC_I2C);
-  gpio_set_function(scl, GPIO_FUNC_I2C);
-  gpio_pull_up(sda);
-  gpio_pull_up(scl);
+// Release SCL and wait (briefly) in case a device holds it low.
+static void scl_up(IMU *m) {
+  gpio_set_dir(m->scl, GPIO_IN);
+  for (int i = 0; i < 100 && !gpio_get(m->scl); i++) sleep_us(10);
+}
+
+static void i2c_start(IMU *m) {      // also works as a repeated start
+  sda_rel(m);
+  scl_up(m);
+  dly();
+  sda_lo(m);
+  dly();
+  scl_lo(m);
+  dly();
+}
+
+static void i2c_stop(IMU *m) {
+  sda_lo(m);
+  dly();
+  scl_up(m);
+  dly();
+  sda_rel(m);
+  dly();
+}
+
+static bool i2c_write_byte(IMU *m, uint8_t b) {
+  for (int i = 7; i >= 0; i--) {
+    if ((b >> i) & 1) sda_rel(m); else sda_lo(m);
+    dly();
+    scl_up(m);
+    dly();
+    scl_lo(m);
+    dly();
+  }
+  sda_rel(m);                        // let the device drive the ACK bit
+  dly();
+  scl_up(m);
+  dly();
+  bool ack = !gpio_get(m->sda);
+  scl_lo(m);
+  dly();
+  return ack;
+}
+
+static uint8_t i2c_read_byte(IMU *m, bool ack) {
+  uint8_t v = 0;
+  sda_rel(m);
+  for (int i = 0; i < 8; i++) {
+    dly();
+    scl_up(m);
+    dly();
+    v = (uint8_t)((v << 1) | (gpio_get(m->sda) ? 1 : 0));
+    scl_lo(m);
+  }
+  if (ack) sda_lo(m); else sda_rel(m);   // ACK = keep reading, NACK = last byte
+  dly();
+  scl_up(m);
+  dly();
+  scl_lo(m);
+  dly();
+  sda_rel(m);
+  return v;
+}
+
+static bool write_reg(IMU *m, uint8_t reg, uint8_t val) {
+  i2c_start(m);
+  bool ok = i2c_write_byte(m, (uint8_t)(m->i2c_addr << 1)) &&
+            i2c_write_byte(m, reg) &&
+            i2c_write_byte(m, val);
+  i2c_stop(m);
+  return ok;
+}
+
+// Read `len` bytes starting at `reg`. Returns false (buffer untouched) on NACK.
+static bool read_regs(IMU *m, uint8_t reg, uint8_t *buf, int len) {
+  i2c_start(m);
+  if (!i2c_write_byte(m, (uint8_t)(m->i2c_addr << 1)) ||
+      !i2c_write_byte(m, reg)) {
+    i2c_stop(m);
+    return false;
+  }
+  i2c_start(m);                      // repeated start
+  if (!i2c_write_byte(m, (uint8_t)((m->i2c_addr << 1) | 1))) {
+    i2c_stop(m);
+    return false;
+  }
+  for (int i = 0; i < len; i++) buf[i] = i2c_read_byte(m, i < len - 1);
+  i2c_stop(m);
+  return true;
 }
 
 void imu_init(IMU *imu) {
-  imu_setup_bus(imu->i2c);   // safe to call once per IMU on the same bus
+  gpio_init(imu->sda);               // input, output value 0
+  gpio_init(imu->scl);
+  gpio_pull_up(imu->sda);            // the IMU boards have their own pull-ups too
+  gpio_pull_up(imu->scl);
+  sleep_us(100);
 
-  // wake up MPU6050
-  uint8_t buf[2] = {MPU6050_PWR_MGMT_1, 0x00};
-  i2c_write_timeout_us(imu->i2c, imu->i2c_addr, buf, 2, false, I2C_TIMEOUT_US);
+  // If an IMU was left holding SDA low mid-byte, clock it out.
+  for (int i = 0; i < 9 && !gpio_get(imu->sda); i++) {
+    scl_lo(imu);
+    dly();
+    scl_up(imu);
+    dly();
+  }
+
+  write_reg(imu, MPU6050_PWR_MGMT_1, 0x00);   // wake up MPU6050
+}
+
+bool imu_probe(IMU *imu, uint8_t *who_am_i) {
+  uint8_t id = 0;
+  if (!read_regs(imu, MPU6050_WHO_AM_I, &id, 1)) return false;
+  if (who_am_i) *who_am_i = id;
+  return true;
 }
 
 // If the IMU doesn't answer, the previous values are kept instead of
 // storing garbage from an uninitialised buffer.
 void imu_read(IMU *imu) {
-  uint8_t reg = MPU6050_ACCEL_XOUT_H;
   uint8_t data[14];
+  if (!read_regs(imu, MPU6050_ACCEL_XOUT_H, data, 14)) return;
 
-  int w = i2c_write_timeout_us(imu->i2c, imu->i2c_addr, &reg, 1, true, I2C_TIMEOUT_US);
-  if (w < 0) return;
-  int r = i2c_read_timeout_us(imu->i2c, imu->i2c_addr, data, 14, false, I2C_TIMEOUT_US);
-  if (r < 0) return;
+  // An awake MPU6050 can never return all zeros (gravity alone makes the
+  // accel non-zero). All zeros means it reset and is asleep (e.g. a power
+  // glitch), or SDA is stuck low. Re-wake / recover it and keep the previous
+  // values.
+  bool all_zero = true;
+  for (int i = 0; i < 14; i++) {
+    if (data[i]) { all_zero = false; break; }
+  }
+  if (all_zero) {
+    imu->reinit_count++;
+    imu_init(imu);
+    return;
+  }
 
   // accel
   imu->ax = (int16_t)(data[0] << 8 | data[1]);
