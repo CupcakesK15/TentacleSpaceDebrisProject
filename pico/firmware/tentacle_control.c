@@ -6,9 +6,17 @@
 
 #define GAIN 200.0f
 #define TOLERANCE 0.01f
-#define MAX_SPEED 100
+#define MAX_SPEED 30      // bring-up value; raise once curl is tuned
 #define MANUAL_TIMEOUT_MS 2000
 #define HEARTBEAT_TIMEOUT_MS 1000
+
+// Move guards. The curvature reading is an unsigned angle, so the loop can't
+// tell "past the target on the other side" from "still short of it". These
+// stop a move that is no longer getting closer instead of running to timeout.
+#define MAX_MOVE_MS     4000    // hard cap on any one move, whatever the caller asks
+#define NO_PROGRESS_MS  2000    // stop if the error hasn't improved by PROGRESS_RAD in this long
+#define PROGRESS_RAD    0.005f  // about 0.3 degrees
+#define OVERSHOOT_RAD   0.03f   // stop if the smoothed error grows this far above its best (about 1.7 degrees)
 
 typedef enum { MODE_IDLE, MODE_MOVE, MODE_MANUAL } Mode;
 
@@ -17,6 +25,31 @@ static TcStatus status = TC_IDLE;
 static float target = 0.0f;
 static absolute_time_t deadline, next_step, hb_deadline;
 static bool hb_armed = false;
+static float best_err, err_filt;
+static bool err_init;
+static absolute_time_t progress_deadline;
+
+// Per-motor share of the commanded speed. Motors sit evenly around the
+// tentacle, motor i at angle 360*i/n degrees (clockwise). To bend toward
+// direction d, the string on that side shortens and the opposite side must
+// lengthen, in proportion to cos(d - motor angle). The shares always sum to
+// zero for evenly spaced motors, so the tentacle bends without shortening.
+// Scaled so the biggest share is +-1. dir 0 / 120 / 240 = toward motor 0 / 1 / 2.
+#define MAX_MOTORS 8
+static float weight[MAX_MOTORS];
+static bool weight_valid = false;
+
+void tc_set_direction(float dir_deg, int n) {
+  if (n > MAX_MOTORS) n = MAX_MOTORS;
+  float peak = 0.0f;
+  for (int i = 0; i < n; i++) {
+    float ang = (dir_deg - 360.0f * (float)i / (float)n) * 0.01745329252f;
+    weight[i] = cosf(ang);
+    if (fabsf(weight[i]) > peak) peak = fabsf(weight[i]);
+  }
+  for (int i = 0; i < n; i++) weight[i] = (peak > 1e-3f) ? weight[i] / peak : 1.0f;
+  weight_valid = true;
+}
 
 static int clamp_speed(float s) {
   if (s > MAX_SPEED) return MAX_SPEED;
@@ -29,6 +62,10 @@ static void stop_all(Motor *motors, int n) {
 }
 
 void tc_start_move(float t, uint32_t timeout_ms) {
+  if (timeout_ms > MAX_MOVE_MS) timeout_ms = MAX_MOVE_MS;
+  best_err = 1e9f;
+  err_init = false;
+  progress_deadline = make_timeout_time_ms(NO_PROGRESS_MS);
   target = t;
   deadline = make_timeout_time_ms(timeout_ms);
   next_step = get_absolute_time();
@@ -88,14 +125,31 @@ void tc_update(Motor *motors, int n, Sensor *sensors, int sensor_count) {
     return;
   }
   float error = target - fuse_curvature(sensors, sensor_count);
-  if (fabsf(error) < TOLERANCE) {
+  // Smooth the error a little so one noisy reading can't trip the guards.
+  float raw_abs = fabsf(error);
+  err_filt = err_init ? err_filt + 0.25f * (raw_abs - err_filt) : raw_abs;
+  err_init = true;
+  float err_abs = err_filt;
+  if (err_abs < TOLERANCE) {
     stop_all(motors, n);
     mode = MODE_IDLE;
     status = TC_DONE;
     return;
   }
-  int speed = clamp_speed(error * GAIN);
-  for (int i = 0; i < n; i++) motor_set_speed(&motors[i], speed);
+  if (err_abs < best_err - PROGRESS_RAD) {          // getting closer: reset the clock
+    best_err = err_abs;
+    progress_deadline = make_timeout_time_ms(NO_PROGRESS_MS);
+  } else if (err_abs > best_err + OVERSHOOT_RAD ||  // moving away (past the target, or wrong way)
+             time_reached(progress_deadline)) {     // or stuck (blocked, slipping, settled short)
+    stop_all(motors, n);
+    mode = MODE_IDLE;
+    status = TC_STALL;
+    return;
+  }
+  if (!weight_valid) tc_set_direction(0.0f, n);
+  float speed = error * GAIN;
+  for (int i = 0; i < n && i < MAX_MOTORS; i++)
+    motor_set_speed(&motors[i], clamp_speed(speed * weight[i]));
 }
 
 TcStatus tc_status(void) { return status; }
@@ -106,6 +160,7 @@ const char *tc_status_str(void) {
     case TC_DONE:    return "DONE";
     case TC_TIMEOUT: return "TIMEOUT";
     case TC_FAULT:   return "FAULT";
+    case TC_STALL:   return "STALL";
     default:         return "IDLE";
   }
 }

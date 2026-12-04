@@ -8,16 +8,21 @@ Run from the pi/ folder with the venv active:
     PICO_PORT=/dev/serial/by-id/... python main.py
     MOCK=1 python main.py                   # software-only, no Pico needed
 """
+
 import glob
+import math
 import os
 import sys
+import time
 
 from tentacle_control.pico_interface import PicoInterface, USE_MOCK
 
 HELP = """Commands:
   state                 read curvature / tension / flag / status
-  curl <x>              start curling to target curvature x
+  curl <rad> [dir_deg]  curl to total bend <rad>; dir 0/120/240 = toward motor 0/1/2
   retract               return to baseline shape
+  trace curl <rad> [dir_deg] | trace retract
+                        start the move, then print curvature every 0.05 s for 6 s
   wait                  wait until the current move finishes
   stop                  stop all motors
   baseline              zero the sensors (tentacle must be still and uncurled)
@@ -44,10 +49,28 @@ def run_command(pico, cmd):
 
     if name == "state":
         print(pico.request_state())
-    elif name == "curl" and len(parts) == 2:
-        print(pico.curl(float(parts[1])))
+    elif name == "curl" and len(parts) in (2, 3):
+        print(pico.curl(float(parts[1]), float(parts[2]) if len(parts) == 3 else None))
     elif name == "retract":
         print(pico.retract())
+    elif name == "trace" and len(parts) >= 2:
+        if parts[1] == "retract":
+            print(pico.retract())
+        elif parts[1] == "curl" and len(parts) in (3, 4):
+            print(
+                pico.curl(float(parts[2]), float(parts[3]) if len(parts) == 4 else None)
+            )
+        else:
+            print("Usage: trace curl <rad> [dir_deg]  |  trace retract")
+            return
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 6.0:
+            kind, data = pico.request_state()
+            if kind == "STATE" and isinstance(data, tuple):
+                print(
+                    f"{time.monotonic() - t0:5.2f}s  {data[0]:6.3f} rad ({math.degrees(data[0]):5.1f} deg)  {data[3].name}"
+                )
+            time.sleep(0.05)
     elif name == "wait":
         print(pico.wait_until_done())
     elif name == "stop":
@@ -68,11 +91,15 @@ def cli():
     else:
         port = find_port()
         if port is None:
-            print("No Pico found in /dev/serial/by-id/. Check the cable and that "
-                  "the firmware is flashed, or pass the port as an argument.")
+            print(
+                "No Pico found in /dev/serial/by-id/. Check the cable and that "
+                "the firmware is flashed, or pass the port as an argument."
+            )
             return 1
 
-    print(f"Tentacle Controller Ready. ({'mock' if USE_MOCK else 'hardware'} mode, {port})")
+    print(
+        f"Tentacle Controller Ready. ({'mock' if USE_MOCK else 'hardware'} mode, {port})"
+    )
     print(HELP)
 
     pico = PicoInterface(port)

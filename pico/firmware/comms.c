@@ -70,6 +70,7 @@ void parse_command(const char *cmd, Motor *motors, int motor_count,
     comms_send_state(c, t, flag, tc_status_str());
   }
   else if (strcmp(name, "CURL") == 0 && a1) {
+    tc_set_direction(a2 ? strtof(a2, NULL) : 0.0f, motor_count);   // CURL <rad> [dir_deg]
     tc_start_move(strtof(a1, NULL), 5000);
     comms_send_ack("CURL");
   }
