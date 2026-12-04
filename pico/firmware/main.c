@@ -12,7 +12,7 @@ IMU imu3 = {.sda = 4, .scl = 10, .i2c_addr = 0x68};
 Sensor sensors[] = {
   {SENSOR_IMU, &imu1}, // Middle IMU
   {SENSOR_IMU, &imu2}, // Top IMU
-  //{SENSOR_IMU, &imu3}  // Bottom IMU
+  // {SENSOR_IMU, &imu3}  // Bottom IMU
 };
 
 // A4988 drivers. Each STEP pin must be on a different PWM slice
