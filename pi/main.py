@@ -8,7 +8,6 @@ Run from the pi/ folder with the venv active:
     PICO_PORT=/dev/serial/by-id/... python main.py
     MOCK=1 python main.py                   # software-only, no Pico needed
 """
-
 import glob
 import math
 import os
@@ -20,6 +19,7 @@ from tentacle_control.pico_interface import PicoInterface, USE_MOCK
 HELP = """Commands:
   state                 read curvature / tension / flag / status
   curl <rad> [dir_deg]  curl to total bend <rad>; dir 0/120/240 = toward motor 0/1/2
+                        (default 240, see DEFAULT_CURL_DIR_DEG in pico_interface.py)
   retract               return to baseline shape
   trace curl <rad> [dir_deg] | trace retract
                         start the move, then print curvature for 6 s + a summary line
@@ -54,17 +54,13 @@ def stream(pico, seconds, verbose):
             vals.append(data[0])
             last = data[3].name
             if verbose:
-                print(
-                    f"{time.monotonic() - t0:5.2f}s  {data[0]:6.3f} rad ({math.degrees(data[0]):5.1f} deg)  {last}"
-                )
+                print(f"{time.monotonic() - t0:5.2f}s  {data[0]:6.3f} rad ({math.degrees(data[0]):5.1f} deg)  {last}")
         time.sleep(0.05)
     if vals:
         mean = sum(vals) / len(vals)
         sd = (sum((v - mean) ** 2 for v in vals) / len(vals)) ** 0.5
-        print(
-            f"SUMMARY n={len(vals)} mean={mean:.3f} sd={sd:.3f} min={min(vals):.3f} max={max(vals):.3f} rad "
-            f"(mean {math.degrees(mean):.1f} deg), final status {last}"
-        )
+        print(f"SUMMARY n={len(vals)} mean={mean:.3f} sd={sd:.3f} min={min(vals):.3f} max={max(vals):.3f} rad "
+              f"(mean {math.degrees(mean):.1f} deg), final status {last}")
     else:
         print("No valid STATE replies.")
 
@@ -83,9 +79,7 @@ def run_command(pico, cmd):
         if parts[1] == "retract":
             print(pico.retract())
         elif parts[1] == "curl" and len(parts) in (3, 4):
-            print(
-                pico.curl(float(parts[2]), float(parts[3]) if len(parts) == 4 else None)
-            )
+            print(pico.curl(float(parts[2]), float(parts[3]) if len(parts) == 4 else None))
         else:
             print("Usage: trace curl <rad> [dir_deg]  |  trace retract")
             return
@@ -112,15 +106,11 @@ def cli():
     else:
         port = find_port()
         if port is None:
-            print(
-                "No Pico found in /dev/serial/by-id/. Check the cable and that "
-                "the firmware is flashed, or pass the port as an argument."
-            )
+            print("No Pico found in /dev/serial/by-id/. Check the cable and that "
+                  "the firmware is flashed, or pass the port as an argument.")
             return 1
 
-    print(
-        f"Tentacle Controller Ready. ({'mock' if USE_MOCK else 'hardware'} mode, {port})"
-    )
+    print(f"Tentacle Controller Ready. ({'mock' if USE_MOCK else 'hardware'} mode, {port})")
     print(HELP)
 
     pico = PicoInterface(port)

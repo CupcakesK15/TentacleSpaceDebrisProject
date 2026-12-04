@@ -11,10 +11,15 @@ from .enums import TentacleError, TentacleFlag, TentacleStatus
 # Real hardware by default. Run `MOCK=1 python main.py` for software-only testing.
 USE_MOCK = os.environ.get("MOCK") == "1"
 
-BAUD = 115200  # ignored by USB serial, but pyserial requires a value
-READ_TIMEOUT = 1.5  # seconds; SET_BASELINE takes ~0.5-0.9 s (software I2C) to reply
-MAX_JUNK_LINES = 5  # non-protocol lines to skip before giving up on a reply
+BAUD = 115200            # ignored by USB serial, but pyserial requires a value
+READ_TIMEOUT = 1.5       # seconds; SET_BASELINE takes ~0.5-0.9 s (software I2C) to reply
+MAX_JUNK_LINES = 5       # non-protocol lines to skip before giving up on a reply
 VALID_REPLIES = ("ACK", "ERROR", "STATE")
+
+# Which way curl bends when no direction is given, in degrees (0/120/240 = toward
+# motor 0/1/2). On the flat-on-the-table rig motor 2's string is on top, so 240
+# lifts the tip. Override without editing: CURL_DIR_DEG=0 python main.py
+DEFAULT_CURL_DIR_DEG = float(os.environ.get("CURL_DIR_DEG", "240"))
 
 
 class PicoInterface:
@@ -34,7 +39,8 @@ class PicoInterface:
 
         if not USE_MOCK:
             try:
-                ser = serial.Serial(port, BAUD, timeout=READ_TIMEOUT, write_timeout=1.0)
+                ser = serial.Serial(port, BAUD, timeout=READ_TIMEOUT,
+                                    write_timeout=1.0)
             except serial.SerialException as e:
                 raise RuntimeError(
                     f"Could not open {port}: {e}\n"
@@ -118,11 +124,9 @@ class PicoInterface:
             except (IndexError, ValueError):
                 return None, line
             flag = TentacleFlag.__members__.get(
-                parts[3] if len(parts) > 3 else "", TentacleFlag.ERR
-            )
+                parts[3] if len(parts) > 3 else "", TentacleFlag.ERR)
             status = TentacleStatus.__members__.get(
-                parts[4] if len(parts) > 4 else "", TentacleStatus.IDLE
-            )
+                parts[4] if len(parts) > 4 else "", TentacleStatus.IDLE)
             return "STATE", (curvature, tension, flag, status)
 
         return None, line
@@ -132,12 +136,11 @@ class PicoInterface:
     # ------------------------------------------------------------------
     def curl(self, target, direction=None):
         """Start curling to a total bend angle (radians). Returns immediately (ACK).
-        direction is in degrees: 0/120/240 bend toward motor 0/1/2 (default 0).
-        RETRACT reuses the last direction."""
-        cmd = f"CURL {target}"
-        if direction is not None:
-            cmd += f" {direction}"
-        return self._transact(cmd)
+        direction is in degrees: 0/120/240 bend toward motor 0/1/2. Defaults to
+        DEFAULT_CURL_DIR_DEG. RETRACT reuses the last direction."""
+        if direction is None:
+            direction = DEFAULT_CURL_DIR_DEG
+        return self._transact(f"CURL {target} {direction}")
 
     def retract(self):
         """Return to the baseline shape (curvature 0)."""

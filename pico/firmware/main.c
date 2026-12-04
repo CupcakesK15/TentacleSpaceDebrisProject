@@ -7,7 +7,7 @@
 // IMUs (GY-521 / MPU-6050)
 IMU imu1 = {.sda = 2, .scl = 11, .i2c_addr = 0x68};
 IMU imu2 = {.sda = 3, .scl = 12, .i2c_addr = 0x68};
-IMU imu3 = {.sda = 4, .scl = 10, .i2c_addr = 0x68};
+IMU imu3 = {.sda = 4, .scl = 15, .i2c_addr = 0x68};
 
 Sensor sensors[] = {
   {SENSOR_IMU, &imu1}, // Middle IMU
