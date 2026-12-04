@@ -22,7 +22,8 @@ HELP = """Commands:
   curl <rad> [dir_deg]  curl to total bend <rad>; dir 0/120/240 = toward motor 0/1/2
   retract               return to baseline shape
   trace curl <rad> [dir_deg] | trace retract
-                        start the move, then print curvature every 0.05 s for 6 s
+                        start the move, then print curvature for 6 s + a summary line
+  watch [seconds]       just stream state (no move) and print a summary line (noise check)
   wait                  wait until the current move finishes
   stop                  stop all motors
   baseline              zero the sensors (tentacle must be still and uncurled)
@@ -41,6 +42,31 @@ def find_port():
     if found:
         return found[0]
     return None
+
+
+def stream(pico, seconds, verbose):
+    """Poll state for `seconds`, then print one summary line (count, mean, spread, min, max)."""
+    vals, last = [], None
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < seconds:
+        kind, data = pico.request_state()
+        if kind == "STATE" and isinstance(data, tuple):
+            vals.append(data[0])
+            last = data[3].name
+            if verbose:
+                print(
+                    f"{time.monotonic() - t0:5.2f}s  {data[0]:6.3f} rad ({math.degrees(data[0]):5.1f} deg)  {last}"
+                )
+        time.sleep(0.05)
+    if vals:
+        mean = sum(vals) / len(vals)
+        sd = (sum((v - mean) ** 2 for v in vals) / len(vals)) ** 0.5
+        print(
+            f"SUMMARY n={len(vals)} mean={mean:.3f} sd={sd:.3f} min={min(vals):.3f} max={max(vals):.3f} rad "
+            f"(mean {math.degrees(mean):.1f} deg), final status {last}"
+        )
+    else:
+        print("No valid STATE replies.")
 
 
 def run_command(pico, cmd):
@@ -63,14 +89,9 @@ def run_command(pico, cmd):
         else:
             print("Usage: trace curl <rad> [dir_deg]  |  trace retract")
             return
-        t0 = time.monotonic()
-        while time.monotonic() - t0 < 6.0:
-            kind, data = pico.request_state()
-            if kind == "STATE" and isinstance(data, tuple):
-                print(
-                    f"{time.monotonic() - t0:5.2f}s  {data[0]:6.3f} rad ({math.degrees(data[0]):5.1f} deg)  {data[3].name}"
-                )
-            time.sleep(0.05)
+        stream(pico, 6.0, verbose=True)
+    elif name == "watch":
+        stream(pico, float(parts[1]) if len(parts) > 1 else 6.0, verbose=False)
     elif name == "wait":
         print(pico.wait_until_done())
     elif name == "stop":

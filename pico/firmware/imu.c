@@ -2,9 +2,11 @@
 #include "pico/stdlib.h"
 #include <stdbool.h>
 #include <stdint.h>
+#include <math.h>
 
 // MPU6050
 #define MPU6050_PWR_MGMT_1   0x6B
+#define MPU6050_CONFIG       0x1A
 #define MPU6050_ACCEL_XOUT_H 0x3B
 #define MPU6050_WHO_AM_I     0x75
 
@@ -127,6 +129,11 @@ void imu_init(IMU *imu) {
   }
 
   write_reg(imu, MPU6050_PWR_MGMT_1, 0x00);   // wake up MPU6050
+  sleep_ms(10);
+  // Hardware low-pass filter (DLPF_CFG = 4: about 21 Hz). The MPU6050 samples
+  // internally at 1 kHz, so this averages out motor/structure vibration instead
+  // of our slow 8 ms I2C reads aliasing it into noisy tilt readings.
+  write_reg(imu, MPU6050_CONFIG, 0x04);
 }
 
 bool imu_probe(IMU *imu, uint8_t *who_am_i) {
@@ -142,15 +149,27 @@ static void note_fail(IMU *m) {
   if (m->consec_fails >= IMU_FAIL_LIMIT) m->valid = false;
 }
 
-// On failure the previous values are kept (never garbage from an
-// uninitialised buffer), but the failure is counted so callers can see it.
-bool imu_read(IMU *imu) {
-  uint8_t data[14];
-  if (!read_regs(imu, MPU6050_ACCEL_XOUT_H, data, 14)) {
-    note_fail(imu);
-    return false;
-  }
+// ---- Sanity checks on a read that arrived without a bus error --------------
+// Software I2C over long wires next to motor drivers occasionally delivers a
+// read that ACKs fine but contains wrong bytes. That shows up as a one-sample
+// jump of tens of degrees, which the tentacle can't physically do.
+#define ACCEL_MAG_MIN    8000.0f    // counts; gravity alone is about 16000-19000
+#define ACCEL_MAG_MAX    40000.0f
+#define JUMP_BASE_RAD    0.10f      // a new reading may differ from the last accepted one
+#define JUMP_RATE_RAD_S  5.0f       // by this plus rate * seconds since that read
+#define GLITCH_ACCEPT_AFTER 3       // this many jumps in a row: the tentacle really moved
 
+static float angle3(const float a[3], const float b[3]) {
+  float cx = a[1] * b[2] - a[2] * b[1];
+  float cy = a[2] * b[0] - a[0] * b[2];
+  float cz = a[0] * b[1] - a[1] * b[0];
+  float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  return atan2f(sqrtf(cx * cx + cy * cy + cz * cz), dot);
+}
+
+// Judges one 14-byte burst. On failure or rejection the previous values are
+// kept (never garbage), and the reason is counted so callers can see it.
+static bool ingest(IMU *imu, const uint8_t data[14], uint32_t now_us) {
   // An awake MPU6050 can never return all zeros (gravity alone makes the
   // accel non-zero). All zeros means it reset and is asleep (e.g. a power
   // glitch), or SDA is stuck low. Re-wake / recover it and keep the previous
@@ -166,17 +185,52 @@ bool imu_read(IMU *imu) {
     return false;
   }
 
-  // accel
-  imu->ax = (int16_t)(data[0] << 8 | data[1]);
-  imu->ay = (int16_t)(data[2] << 8 | data[3]);
-  imu->az = (int16_t)(data[4] << 8 | data[5]);
+  float a[3] = {(float)(int16_t)(data[0] << 8 | data[1]),
+                (float)(int16_t)(data[2] << 8 | data[3]),
+                (float)(int16_t)(data[4] << 8 | data[5])};
+
+  // Gravity has a known size. A burst with the wrong size has wrong bytes in it.
+  float mag = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+  if (mag < ACCEL_MAG_MIN || mag > ACCEL_MAG_MAX) {
+    note_fail(imu);
+    return false;
+  }
+
+  // Right size but a direction that changed more than the tentacle can move.
+  if (imu->has_last) {
+    float prev[3] = {imu->ax, imu->ay, imu->az};
+    float secs = (float)(uint32_t)(now_us - imu->last_us) * 1e-6f;
+    float allowed = JUMP_BASE_RAD + JUMP_RATE_RAD_S * secs;
+    if (angle3(prev, a) > allowed) {
+      imu->glitch_count++;
+      if (imu->consec_glitch < 255) imu->consec_glitch++;
+      if (imu->consec_glitch < GLITCH_ACCEPT_AFTER) return false;   // not a bus failure
+      // several in a row: believe it
+    }
+  }
+  imu->consec_glitch = 0;
+
+  imu->ax = a[0];
+  imu->ay = a[1];
+  imu->az = a[2];
 
   // gyro (data[6..7] is temperature)
   imu->gx = (int16_t)(data[8] << 8 | data[9]);
   imu->gy = (int16_t)(data[10] << 8 | data[11]);
   imu->gz = (int16_t)(data[12] << 8 | data[13]);
 
+  imu->last_us = now_us;
+  imu->has_last = true;
   imu->consec_fails = 0;
   imu->valid = true;
   return true;
+}
+
+bool imu_read(IMU *imu) {
+  uint8_t data[14];
+  if (!read_regs(imu, MPU6050_ACCEL_XOUT_H, data, 14)) {
+    note_fail(imu);
+    return false;
+  }
+  return ingest(imu, data, time_us_32());
 }

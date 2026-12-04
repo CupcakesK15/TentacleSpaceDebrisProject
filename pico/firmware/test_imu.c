@@ -40,10 +40,12 @@ int main() {
     for (int i = 0; i < (int)N_IMUS; i++) {
       if (!alive[i]) continue;
       imu_read(&imus[i]);
-      printf("IMU%d a=[%6.0f %6.0f %6.0f] g=[%6.0f %6.0f %6.0f] reinits=%lu\n", i,
+      printf("IMU%d a=[%6.0f %6.0f %6.0f] g=[%6.0f %6.0f %6.0f] reinits=%lu fails=%lu glitches=%lu\n", i,
              imus[i].ax, imus[i].ay, imus[i].az,
              imus[i].gx, imus[i].gy, imus[i].gz,
-             (unsigned long)imus[i].reinit_count);
+             (unsigned long)imus[i].reinit_count,
+             (unsigned long)imus[i].fail_count,
+             (unsigned long)imus[i].glitch_count);
     }
     printf("\n");
     sleep_ms(200);

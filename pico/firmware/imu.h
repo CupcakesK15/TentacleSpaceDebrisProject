@@ -17,6 +17,10 @@ typedef struct {
   uint8_t consec_fails;    // failed reads in a row; reset by a good read
   bool valid;              // false until the first good read, and again after
                            // IMU_FAIL_LIMIT consecutive failures
+  uint32_t glitch_count;   // reads thrown away as physically impossible jumps
+  uint8_t consec_glitch;   // jumps rejected in a row (a few in a row = it's real)
+  uint32_t last_us;        // time of the last accepted read
+  bool has_last;           // true once a read has been accepted
 } IMU;
 
 #define IMU_FAIL_LIMIT 3
