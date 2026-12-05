@@ -14,7 +14,7 @@ USE_MOCK = os.environ.get("MOCK") == "1"
 BAUD = 115200            # ignored by USB serial, but pyserial requires a value
 READ_TIMEOUT = 1.5       # seconds; SET_BASELINE takes ~0.5-0.9 s (software I2C) to reply
 MAX_JUNK_LINES = 5       # non-protocol lines to skip before giving up on a reply
-VALID_REPLIES = ("ACK", "ERROR", "STATE")
+VALID_REPLIES = ("ACK", "ERROR", "STATE", "POS", "VERSION")
 
 # Which way curl bends when no direction is given, in degrees (0/120/240 = toward
 # motor 0/1/2). On the flat-on-the-table rig motor 2's string is on top, so 240
@@ -89,6 +89,7 @@ class PicoInterface:
           ("ACK", command_name)
           ("ERROR", TentacleError)
           ("STATE", (curvature, tension, TentacleFlag, TentacleStatus))
+          ("POS", [spool turns of string pulled in, one per motor])
           (None, None) if nothing valid arrived before the timeout
         Lines that don't start with ACK/ERROR/STATE (e.g. stray debug prints
         from the firmware) are skipped.
@@ -116,6 +117,15 @@ class PicoInterface:
             err = TentacleError.__members__.get(code, TentacleError.INVALID_CMD)
             return "ERROR", err
 
+        if parts[0] == "VERSION":
+            return "VERSION", " ".join(parts[1:])
+
+        if parts[0] == "POS":
+            try:
+                return "POS", [float(x) for x in parts[1:]]
+            except ValueError:
+                return None, line
+
         # STATE <curvature> <tension> <flag> [status]
         if parts[0] == "STATE":
             try:
@@ -142,9 +152,42 @@ class PicoInterface:
             direction = DEFAULT_CURL_DIR_DEG
         return self._transact(f"CURL {target} {direction}")
 
+    def pull(self, revs, direction=None):
+        """String-travel move (no sensors needed): go to `revs` spool turns of pull on
+        the bending side, with the far-side strings per the RELEASE setting. Absolute,
+        measured from the last zero(). Returns immediately (ACK)."""
+        if direction is None:
+            direction = DEFAULT_CURL_DIR_DEG
+        return self._transact(f"PULL {revs} {direction}")
+
+    def goto(self, t0, t1, t2):
+        """Explicit string positions in spool turns, one per motor (+ pulled in, - let out),
+        absolute from the last zero(). Each is limited to +-maxpull (default 0.25)."""
+        return self._transact(f"GOTO {t0} {t1} {t2}")
+
+    def home(self):
+        """Move every string back to its zero position."""
+        return self._transact("HOME")
+
+    def zero(self):
+        """Call with the strings snug and the tentacle straight: current positions become 0."""
+        return self._transact("ZERO")
+
+    def request_pos(self):
+        """Dead-reckoned string positions: ("POS", [turns per motor]); + = pulled in."""
+        return self._transact("POS")
+
+    def request_version(self):
+        """Which firmware is flashed? Old firmware answers ERROR INVALID_CMD."""
+        return self._transact("VERSION")
+
     def retract(self):
-        """Return to the baseline shape (curvature 0)."""
+        """Return the strings to their zero positions (same as home())."""
         return self._transact("RETRACT")
+
+    def tune(self, name, value):
+        """Change a control setting without reflashing: release (0..1), maxspeed (5..100), gain (20..1000), maxpull (0.05..3 spool turns)."""
+        return self._transact(f"TUNE {name.upper()} {value}")
 
     def stop(self):
         return self._transact("STOP")
@@ -234,6 +277,31 @@ class PicoInterface:
         if name == "SET_BASELINE":
             self._mock_curv = 0.0
             return "ACK SET_BASELINE"
+        if name == "TUNE":
+            return "ACK TUNE"
+        if name == "PULL":
+            self._mock_target = float(parts[1]) * 0.3 if len(parts) > 1 else 0.0
+            self._mock_done_at = now + 0.5
+            self._mock_status = "MOVING"
+            return "ACK PULL"
+        if name == "GOTO":
+            self._mock_target = 0.3
+            self._mock_done_at = now + 0.5
+            self._mock_status = "MOVING"
+            return "ACK GOTO"
+        if name == "HOME":
+            self._mock_target = 0.0
+            self._mock_done_at = now + 0.5
+            self._mock_status = "MOVING"
+            return "ACK HOME"
+        if name == "ZERO":
+            self._mock_curv = 0.0
+            self._mock_status = "IDLE"
+            return "ACK ZERO"
+        if name == "POS":
+            return "POS 0.000 0.000 0.000"
+        if name == "VERSION":
+            return "VERSION mock"
         if name == "HEARTBEAT":
             return "ACK HEARTBEAT"
         if name == "MOTOR":

@@ -20,7 +20,7 @@ Sensor sensors[] = {
 // If you wire different GPIOs, change the numbers here and reflash.
 // Set .invert = 1 on a motor to reverse its direction without rewiring.
 Motor motors[] = {
-  {.gpio_step = 21, .gpio_dir = 20, .gpio_en = 26}, // pins 29/27
+  {.gpio_step = 21, .gpio_dir = 20, .gpio_en = 26, .invert = 1}, // pins 29/27
   {.gpio_step = 19, .gpio_dir = 18, .gpio_en = 27}, // pins 25/24
   {.gpio_step = 17, .gpio_dir = 16, .gpio_en = 28}  // pins 22/21
 };

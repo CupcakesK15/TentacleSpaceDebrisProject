@@ -16,11 +16,9 @@
 
 void motor_init(Motor *m) {
   // Driver disabled first (ENABLE is active low), so nothing moves during setup.
-  if (m->gpio_en != MOTOR_NO_PIN) {
-    gpio_init(m->gpio_en);
-    gpio_set_dir(m->gpio_en, GPIO_OUT);
-    gpio_put(m->gpio_en, 1);
-  }
+  gpio_init(m->gpio_en);
+  gpio_set_dir(m->gpio_en, GPIO_OUT);
+  gpio_put(m->gpio_en, 1);
 
   gpio_init(m->gpio_dir);
   gpio_set_dir(m->gpio_dir, GPIO_OUT);
@@ -34,6 +32,15 @@ void motor_init(Motor *m) {
   pwm_set_enabled(m->pwm_slice, true);
 
   m->last_speed = 0;
+  m->pos = 0.0f;
+  m->rate_hz = 0.0f;
+  m->pos_t_us = time_us_32();
+}
+
+void motor_track(Motor *m) {
+  uint32_t now = time_us_32();
+  m->pos += m->rate_hz * (float)(uint32_t)(now - m->pos_t_us) * 1e-6f;
+  m->pos_t_us = now;
 }
 
 void motor_set_speed(Motor *m, int speed) {
@@ -46,11 +53,13 @@ void motor_set_speed(Motor *m, int speed) {
   }
   if (speed == m->last_speed) return;   // nothing to change; avoids glitching the pulse train
 
+  motor_track(m);                       // bank the steps taken at the old rate first
+
   int forward = (speed > 0) != (m->invert != 0);
   int mag = speed > 0 ? speed : -speed;
 
   gpio_put(m->gpio_dir, forward ? 1 : 0);
-  if (m->gpio_en != MOTOR_NO_PIN) gpio_put(m->gpio_en, 0);              // energise the driver
+  gpio_put(m->gpio_en, 0);              // energise the driver
 
   uint32_t step_hz = (uint32_t)MOTOR_MAX_STEP_HZ * (uint32_t)mag / 100u;
   if (step_hz < 1) step_hz = 1;
@@ -68,13 +77,16 @@ void motor_set_speed(Motor *m, int speed) {
   // before rolling over (a long gap with no steps), so restart it.
   if (pwm_get_counter(m->pwm_slice) >= wrap) pwm_set_counter(m->pwm_slice, 0);
 
+  m->rate_hz = (speed > 0 ? 1.0f : -1.0f) * ((float)tick_hz / (float)period);   // the rate the PWM really makes
   m->last_speed = speed;
 }
 
 void motor_stop(Motor *m) {
+  motor_track(m);
+  m->rate_hz = 0.0f;
   pwm_set_gpio_level(m->gpio_step, 0);   // no more pulses
   m->last_speed = 0;
 #if MOTOR_DISABLE_ON_STOP
-  if (m->gpio_en != MOTOR_NO_PIN) gpio_put(m->gpio_en, 1);
+  gpio_put(m->gpio_en, 1);
 #endif
 }
